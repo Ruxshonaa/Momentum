@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Momentum</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<meta name="claude:search" content="O‘zbek tilidagi yillik planner va odat trekeri: kun, hafta, oy, yil. Soatma-soat reja, plyus-minus belgilash, foizlar, doira shaklidagi oylik treker va ovozli eslatma.">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Onest:wght@400;600;800&display=swap');
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#fbf3f5;--card:#fff;--ink:#3a1c2a;--head:#f3c6d2;--ok:#16866a;--no:#d6455d;--line:#c99aaa;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1217;--card:#2a1b22;--ink:#fbe9ee;--head:#5a2d3e;--line:#85596a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1d1217;--card:#2a1b22;--ink:#fbe9ee;--head:#5a2d3e;--line:#85596a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Onest,system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:14px}
+input,select,button,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
+button{cursor:pointer}
+.row{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.row>*{flex:1}
+[aria-pressed=true]{background:var(--head);font-weight:600}
+h2{background:var(--head);font-size:16px;text-align:center;padding:6px;margin:16px 0 8px}
+.big{font-size:40px;font-weight:800;text-align:center}
+.item{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:7px 0}
+.item span{flex:1;overflow-wrap:anywhere}
+.item button{min-width:38px}
+.p{background:var(--ok)!important;color:#fff}.m{background:var(--no)!important;color:#fff}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+td,th{padding:3px;text-align:center;border-bottom:1px solid var(--line)}
+td:first-child{text-align:left}
+td button{width:30px;height:30px;padding:0}
+svg{width:100%;height:auto}
+path{fill:var(--card);stroke:var(--line);cursor:pointer}
+text{fill:var(--ink);font-size:11px}
+textarea{width:100%}
+progress{flex:2;accent-color:var(--ok);align-self:center}
+#alarm{position:fixed;inset:0;background:#ffc83d;color:#3a1c2a;display:none;place-content:center;gap:12px;text-align:center;padding:24px}
+#alarm button{background:#3a1c2a;color:#fff}
+</style>
+</head>
+<body>
+<div id="gate" style="position:fixed;inset:0;z-index:5;background:var(--bg);display:grid;place-content:center;gap:12px;text-align:center;padding:24px">
+<div class="big">Momentum</div><p>Kirsangiz, ismingiz, emailingiz va kirgan vaqtingiz ilova egasiga ko‘rinadi. Rejalaringizni ilovadagi boshqa foydalanuvchilar va statistika sahifasi ko‘rmaydi; ular Firebase bazasida saqlanadi va loyiha egasi texnik jihatdan bazaga kira oladi.</p><button id="in">Google bilan kirish</button><p id="msg"></p></div>
+<main>
+<div class="row" id="tabs"></div>
+<div class="row"><button id="prev" aria-label="Oldingi">‹</button><input type="date" id="d" aria-label="Sana"><button id="next" aria-label="Keyingi">›</button></div>
+<div id="view"></div>
+<div class="row"><button id="out">Chiqish</button><button id="adm" hidden>Foydalanuvchilar</button></div>
+<div id="users"></div><small id="uid"></small>
+</main>
+<div id="alarm" role="alertdialog"><h2 id="at"></h2><button id="ok">Eshitdim</button><button id="sn">5 daqiqadan keyin</button></div>
+<script>
+const $=i=>document.getElementById(i),pad=n=>String(n).padStart(2,'0');
+const iso=x=>`${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}`;
+const W=['Du','Se','Ch','Pa','Ju','Sh','Ya'],M=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentabr','Oktabr','Noyabr','Dekabr'];
+let S={t:[],h:['6:30 da turish','2 litr suv','10 bet kitob','Ingliz tili','Sport','Erta uxlash'],m:{},n:{}};
+try{S=JSON.parse(localStorage.getItem('yp'))||S}catch(e){}
+let tab='Kun',sel=new Date(),ctx,cur,timer,rung={},snooze;
+const esc=s=>s.replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+let KEY='yp';
+const persist=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}window.cloud&&window.cloud()};
+const save=()=>{persist();draw()};
+const tasks=x=>S.t.filter(t=>t.r==='d'?iso(x)>=t.d:t.r==='w'?iso(x)>=t.d&&new Date(t.d+'T12:00').getDay()===x.getDay():t.d===iso(x)).sort((a,b)=>a.h.localeCompare(b.h));
+const keys=x=>[...tasks(x).map(t=>iso(x)+'|'+t.id),...S.h.map(h=>iso(x)+'|h:'+h)];
+const pct=days=>{const k=days.flatMap(keys);return k.length?Math.round(k.filter(i=>S.m[i]===1).length*100/k.length):0};
+const month=(y,m)=>Array.from({length:new Date(y,m+1,0).getDate()},(_,i)=>new Date(y,m,i+1,12));
+const cls=k=>S.m[k]===1?'p':S.m[k]===-1?'m':'';
+const cyc=k=>{const v=S.m[k];if(!v)S.m[k]=1;else if(v===1)S.m[k]=-1;else delete S.m[k];save()};
+function draw(){
+  $('tabs').innerHTML=['Kun','Hafta','Oy','Yil'].map(n=>`<button data-tab="${n}" aria-pressed="${n===tab}">${n}</button>`).join('');
+  $('d').value=iso(sel);
+  const y=sel.getFullYear(),m=sel.getMonth();let h='';
+  if(tab==='Kun'){
+    h=`<div class="big">${pct([sel])}%</div><h2>Soatlik reja</h2>`;
+    h+=tasks(sel).map(t=>{const k=iso(sel)+'|'+t.id;return `<div class="item"><b>${t.h}</b><span>${esc(t.n)}</span><button data-set="1" data-k="${k}" class="${S.m[k]===1?'p':''}" aria-label="Bajarildi">+</button><button data-set="-1" data-k="${k}" class="${S.m[k]===-1?'m':''}" aria-label="Bajarilmadi">−</button><button data-del="${t.id}" aria-label="O‘chirish">×</button></div>`}).join('')||'<p>Bu kunga reja yo‘q. Pastdan qo‘shing.</p>';
+    h+=`<div class="row"><input type="time" id="th" aria-label="Soat"><input id="tn" placeholder="Reja" aria-label="Reja"></div><div class="row"><select id="tr" aria-label="Takrorlash"><option value="">Shu kuni</option><option value="d">Har kuni</option><option value="w">Har hafta</option></select><button id="add">Qo‘shish</button></div><h2>Odatlar</h2>`;
+    h+=S.h.map((n,i)=>{const k=iso(sel)+'|h:'+n;return `<div class="item"><span>${esc(n)}</span><button data-k="${k}" class="${cls(k)}" aria-label="Belgilash">${S.m[k]===-1?'−':'+'}</button><button data-dh="${i}" aria-label="O‘chirish">×</button></div>`}).join('')+`<div class="row"><input id="hn" placeholder="Yangi odat"><button id="addh">Qo‘shish</button></div>`;
+  }else if(tab==='Hafta'){
+    const days=W.map((_,i)=>new Date(y,m,sel.getDate()-(sel.getDay()+6)%7+i,12));
+    h=`<div class="big">${pct(days)}%</div><h2>Odatlar trekeri</h2><div class="scroll"><table><tr><th>Odat</th>${W.map(w=>`<th>${w}</th>`).join('')}</tr>${S.h.map(n=>`<tr><td>${esc(n)}</td>${days.map(x=>{const k=iso(x)+'|h:'+n;return `<td><button data-k="${k}" class="${cls(k)}" aria-label="${iso(x)}"></button></td>`}).join('')}</tr>`).join('')}</table></div><h2>Kunlar</h2>`+days.map((x,i)=>`<div class="row"><button data-go="${iso(x)}">${W[i]} ${x.getDate()}</button><progress max="100" value="${pct([x])}"></progress><b>${pct([x])}%</b></div>`).join('');
+  }else if(tab==='Oy'){
+    const days=month(y,m),N=S.h.length||1,step=270/days.length,w=130/N;
+    const pt=(r,a)=>{const q=(a-90)*Math.PI/180;return (200+r*Math.cos(q)).toFixed(1)+' '+(200+r*Math.sin(q)).toFixed(1)};
+    let s='';
+    days.forEach((x,i)=>{const a=i*step,b=a+step;s+=`<text x="${pt(186,a+step/2).split(' ')[0]}" y="${pt(186,a+step/2).split(' ')[1]}" text-anchor="middle" dy="4">${i+1}</text>`;
+      S.h.forEach((n,j)=>{const o=175-j*w,r=o-w,k=iso(x)+'|h:'+n,c=S.m[k];s+=`<path data-k="${esc(k)}" style="${c?`fill:var(--${c>0?'ok':'no'})`:''}" d="M${pt(o,a)}A${o} ${o} 0 0 1 ${pt(o,b)}L${pt(r,b)}A${r} ${r} 0 0 0 ${pt(r,a)}Z"/>`})});
+    h=`<h2>${M[m]} ${y}: ${pct(days)}%</h2><p>Tashqi halqa 1-odat. Katakni bosing: yashil bajarildi, qizil bajarilmadi.</p><ol>${S.h.map(n=>`<li>${esc(n)}</li>`).join('')}</ol><svg viewBox="0 0 400 400">${s}</svg><h2>Oylik maqsadlar va kuzatuvlar</h2><textarea id="note" rows="5" aria-label="Maqsadlar">${esc(S.n[y+'-'+m]||'')}</textarea>`;
+  }else{
+    h=`<h2>${y}-yil</h2>`+M.map((n,i)=>{const p=pct(month(y,i));return `<div class="row"><button data-go="${iso(new Date(y,i,1))}" data-to="Oy">${n}</button><progress max="100" value="${p}"></progress><b>${p}%</b></div>`}).join('');
+  }
+  $('view').innerHTML=h+`<p>Eslatma ovozi faqat sahifa ochiq turganda ishlaydi.</p><button id="test">Ovozni sinash</button>`;
+}
+function beep(){if(!ctx)return;const o=ctx.createOscillator();o.frequency.value=880;o.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.4)}
+function ring(t){cur=t;$('at').textContent=t;$('alarm').style.display='grid';beep();timer=setInterval(beep,1200)}
+function stop(){clearInterval(timer);$('alarm').style.display='none';cur=null}
+document.addEventListener('click',e=>{
+  ctx=ctx||new AudioContext();ctx.resume();
+  const el=e.target.closest('button,path');if(!el)return;const d=el.dataset,id=el.id;
+  if(d.tab){tab=d.tab;draw()}
+  else if(d.set){S.m[d.k]===+d.set?delete S.m[d.k]:S.m[d.k]=+d.set;save()}
+  else if(d.k)cyc(d.k);
+  else if(d.del){if(el.textContent==='×'){el.textContent='O‘chirilsinmi?';return}S.t=S.t.filter(t=>t.id!=d.del);save()}
+  else if(d.dh){if(el.textContent==='×'){el.textContent='O‘chirilsinmi?';return}S.h.splice(+d.dh,1);save()}
+  else if(d.go){sel=new Date(d.go+'T12:00');tab=d.to||'Kun';draw()}
+  else if(id==='add'){const h=$('th').value,n=$('tn').value.trim();if(h&&n){S.t.push({id:Date.now(),h,n,d:iso(sel),r:$('tr').value});save()}}
+  else if(id==='addh'){const n=$('hn').value.trim();if(n&&!S.h.includes(n)){S.h.push(n);save()}}
+  else if(id==='prev'||id==='next'){const s=id==='next'?1:-1;if(tab==='Oy')sel.setMonth(sel.getMonth()+s,1);else if(tab==='Yil')sel.setFullYear(sel.getFullYear()+s);else sel.setDate(sel.getDate()+s*(tab==='Hafta'?7:1));draw()}
+  else if(id==='test')ring('Sinov signali');
+  else if(id==='ok')stop();
+  else if(id==='sn'){const t=cur;stop();snooze={t,at:Date.now()+3e5}}
+});
+$('view').addEventListener('input',e=>{if(e.target.id==='note'){S.n[sel.getFullYear()+'-'+sel.getMonth()]=e.target.value;persist()}});
+$('d').onchange=e=>{if(e.target.value){sel=new Date(e.target.value+'T12:00');draw()}};
+setInterval(()=>{if(cur)return;const n=new Date(),hm=pad(n.getHours())+':'+pad(n.getMinutes());
+  if(snooze&&snooze.at<=+n){const t=snooze.t;snooze=null;return ring(t)}
+  const t=tasks(n).find(t=>t.h===hm&&!rung[iso(n)+t.id]);if(t){rung[iso(n)+t.id]=1;ring(hm+' '+t.n)}},1000);
+draw();
+</script>
+<script type="module">
+const V='https://www.gstatic.com/firebasejs/10.12.2/firebase-';
+const {initializeApp}=await import(V+'app.js');
+const A=await import(V+'auth.js'),F=await import(V+'firestore.js');
+const app=initializeApp({apiKey:"AIzaSyAwsyWFNYx4UZDKwTJNozoEhjt2C1kNflY",authDomain:"momentum-b259a.firebaseapp.com",projectId:"momentum-b259a",appId:"1:715731258600:web:d7ff957d935bbe1e2ecd5d"});
+const auth=A.getAuth(app),db=F.getFirestore(app),g=id=>document.getElementById(id);
+const fail=e=>g('msg').textContent='Xatolik: '+(e.code||e.message);
+g('in').onclick=()=>A.signInWithPopup(auth,new A.GoogleAuthProvider()).catch(fail);
+g('out').onclick=()=>A.signOut(auth).then(()=>location.reload());
+A.onAuthStateChanged(auth,async u=>{
+  if(!u)return;
+  try{
+    const plan=F.doc(db,'users',u.uid,'private','planner');
+    const snap=await F.getDoc(plan);
+    KEY='yp_'+u.uid;
+    if(snap.exists())S=JSON.parse(snap.data().json);
+    let t;window.cloud=()=>{clearTimeout(t);t=setTimeout(()=>F.setDoc(plan,{json:JSON.stringify(S)}).catch(()=>alert('Saqlanmadi. Internetni tekshiring.')),800)};
+    await F.setDoc(F.doc(db,'users',u.uid),{name:u.displayName,email:u.email,lastSeen:F.serverTimestamp()},{merge:true});
+    g('gate').style.display='none';g('uid').textContent='Sizning ID: '+u.uid;draw();
+    const a=await F.getDoc(F.doc(db,'admins',u.uid));
+    if(a.exists()){g('adm').hidden=false;g('adm').onclick=async()=>{
+      const q=await F.getDocs(F.collection(db,'users')),box=g('users');
+      box.textContent='Jami: '+q.size;
+      q.forEach(d=>{const x=d.data(),p=document.createElement('p');p.textContent=`${x.name} · ${x.email} · ${x.lastSeen?.toDate().toLocaleString()}`;box.append(p)});
+    }}
+  }catch(e){fail(e)}
+});
+</script>
+</body>
+</html>
